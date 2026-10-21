@@ -7,7 +7,7 @@ local ID_WL = 242
 local ID_GEMS = 112
 local ID_BET_BLOCK = 1422
 local ID_CHAND = 5640
-local START_WEBHOOK = "https://discord.com/api/webhooks/1541790687379464253/zI0zpz0h4V52B1CxDUOzvSG4Tawkz7pB-kEAbVePSaVD97H0tM5HPXT-5g1AxL3vtahT"
+local START_WEBHOOK = "https://discord.com/api/webhooks/1562412696354168863/3SLl3XTe_lm2JCqBebVtcAGi1o2u5mf6lot2nHH6phK6qADwl9tbBwyefg3b-6QFp6zh"
 local INVALID_START_WEBHOOK = "https://discord.com/api/webhooks/1541792771214671934/iJxcqkCdc3-wUgwgBwBDeQZyVdnv9eYUr4AIOs1rXou8WCTwBOEDXJ0nYXSYEA9vXYW3"
 local ROOM_WEBHOOK = "https://discord.com/api/webhooks/1541790695025811496/IQ7P7kE6QHXOIEyVxa86GEgq4IFXLfh60k3jUF9n0I5xpVSzcUHgooGusrRbQ-sKOpyK"
 
