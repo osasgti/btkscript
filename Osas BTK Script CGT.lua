@@ -426,26 +426,150 @@ local function cLog(str)
     LogToConsole("`0[`@Osas`0] " .. str)
 end
 
+-- One raw move packet to a tile, facing left (flags 48) or right (flags 32).
+-- CGT reads the facing from "flags"; Bothax calls the same number "state".
+-- The local avatar is moved and turned too, so the game's own packets agree.
+local function moveRaw(x, y, left)
+    SetLocalPos(x * 32, y * 32)
+    pcall(function() Client.SetLocalState({facesLeft = left and true or false}) end)
+    SendPacketRaw(false, {type = 0, x = x * 32, y = y * 32, px = -1, py = -1, flags = left and 48 or 32})
+end
+
+-- Used instead of FindPath: raw move packets of at most MOVE_BLOCKS blocks with
+-- MOVE_DELAY ms after each one. Goes around solid and deadly blocks. Waits until
+-- it is there and returns true, or false when it can't get there.
+local moveTo
+do
+    local MOVE_BLOCKS = 3
+    local MOVE_DELAY = 500
+    local DEADLY = {[6] = true, [16] = true, [25] = true, [45] = true, [113] = true, [136] = true} -- item types
+
+    local function tileNow()
+        local me = GetLocal()
+        if not me or not me.pos or me.netid == -1 then return nil end
+        return math.floor(me.pos.x / 32), math.floor(me.pos.y / 32)
+    end
+
+    local function newMap()
+        local known = {}
+        return function(x, y) -- true when the avatar can be on this tile
+            local key = y * 1000 + x
+            if known[key] == nil then
+                local tile, free = safeTile(x, y), false
+                if tile then
+                    free = not tile.collidable or tile.coltype == 2 -- 2 = platform
+                    if free and tile.fg ~= 0 then
+                        local ok, info = pcall(GetItemInfo, tile.fg)
+                        if ok and info and DEADLY[info.type] then free = false end
+                    end
+                end
+                known[key] = free
+            end
+            return known[key]
+        end
+    end
+
+    -- Shortest route as a list of tiles, or nil.
+    local function route(free, sx, sy, tx, ty)
+        if not free(tx, ty) then return nil end
+        local start = {x = sx, y = sy, g = 0}
+        local buckets, seen = {}, {[sy * 1000 + sx] = 0}
+        local low = math.abs(tx - sx) + math.abs(ty - sy)
+        local high = low
+        buckets[low] = {start}
+        while low <= high do
+            local bucket = buckets[low]
+            local node = bucket and table.remove(bucket)
+            if not node then
+                low = low + 1
+            elseif node.x == tx and node.y == ty then
+                local list = {}
+                while node.from do
+                    table.insert(list, 1, node)
+                    node = node.from
+                end
+                return list
+            elseif seen[node.y * 1000 + node.x] == node.g then
+                for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+                    local x, y, g = node.x + d[1], node.y + d[2], node.g + 1
+                    local key = y * 1000 + x
+                    if free(x, y) and (not seen[key] or g < seen[key]) then
+                        seen[key] = g
+                        local f = g + math.abs(tx - x) + math.abs(ty - y)
+                        buckets[f] = buckets[f] or {}
+                        table.insert(buckets[f], {x = x, y = y, g = g, from = node})
+                        high = math.max(high, f)
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    -- No blocked tile between two tiles, so a move never cuts through a wall.
+    local function open(free, x1, y1, x2, y2)
+        for x = math.min(x1, x2), math.max(x1, x2) do
+            for y = math.min(y1, y2), math.max(y1, y2) do
+                if not (x == x1 and y == y1) and not free(x, y) then return false end
+            end
+        end
+        return true
+    end
+
+    -- One move, then stay there for the delay (no falling in between).
+    local function hop(x, y, left)
+        moveRaw(x, y, left)
+        for _ = 1, MOVE_DELAY // 50 do
+            Sleep(50)
+            local me = GetLocal()
+            if not me or not me.pos or me.netid == -1 then return false end
+            -- The server put us somewhere else: don't fight it.
+            if math.abs(me.pos.x - x * 32) > 40 or math.abs(me.pos.y - y * 32) > 40 then return false end
+            SetLocalPos(x * 32, y * 32)
+        end
+        return true
+    end
+
+    function moveTo(tx, ty)
+        for _ = 1, 4 do -- plan again when the server moves us back
+            local x, y = tileNow()
+            if not x then return false end
+            if x == tx and y == ty then return true end
+            local free = newMap()
+            local path = route(free, x, y, tx, ty)
+            if not path then
+                cLog(string.format("`4[MOVE] `0No free way to (%d, %d)", tx, ty))
+                return false
+            end
+            local i, moved = 0, true
+            while i < #path and moved do
+                if not scriptEnabled then return false end
+                local n = math.min(#path, i + MOVE_BLOCKS)
+                while n > i + 1 and not open(free, x, y, path[n].x, path[n].y) do n = n - 1 end
+                moved = hop(path[n].x, path[n].y, path[n].x < x)
+                x, y, i = path[n].x, path[n].y, n
+                if not moved then Sleep(MOVE_DELAY) end
+            end
+        end
+        local x, y = tileNow()
+        return x == tx and y == ty
+    end
+end
+
 local function returnHostPosition()
     if not PH then return end
-    -- Raw move packet instead of FindPath (instant, same as the tax move).
-    SetLocalPos(PH.x * 32, PH.y * 32)
-    SendPacketRaw(false, {
-        type = 0,
-        x = PH.x * 32,
-        y = PH.y * 32,
-        px = -1,
-        py = -1,
-        state = 48
-    })
+    moveRaw(PH.x, PH.y, true) -- same as Bothax: facing left
 end
 
 local function deployShadowFarm()
     local position = shadowFarmPositions[currentRoom]
     if not position then return false end
 
-    FindPath(position.x, position.y)
-    Sleep(700)
+    if not moveTo(position.x, position.y) then
+        returnHostPosition()
+        return false
+    end
+    Sleep(200)
     SendPacket(2, "action|dialog_return\ndialog_name|shadowfarm\nbuttonClicked|deploy")
     Sleep(700)
     returnHostPosition()
@@ -477,12 +601,11 @@ local function takeChandeliers(requiredAmount)
 
     if inv(ID_CHAND) >= requiredAmount then
         cLog("`9[MAG] `0Already have " .. inv(ID_CHAND) .. " chandeliers, not going to the magplant")
-        if PH then FindPath(PH.x, PH.y) end
+        if PH then moveTo(PH.x, PH.y) end
         return true
     end
 
-    -- Stand directly above the magplant and wait until we're really there
-    -- (FindPath only starts the walk), then wrench it.
+    -- Stand directly above the magplant, then wrench it.
     local standX, standY = MAGPLANT_POS.x, MAGPLANT_POS.y - 1
     local function fgAt(x, y)
         local ok, t = pcall(GetTile, x, y)
@@ -490,16 +613,7 @@ local function takeChandeliers(requiredAmount)
     end
     cLog(string.format("`9[MAG] `0Walking to (%d, %d) above magplant (%d, %d). Magplant tile fg=%s, stand tile fg=%s",
         standX, standY, MAGPLANT_POS.x, MAGPLANT_POS.y, fgAt(MAGPLANT_POS.x, MAGPLANT_POS.y), fgAt(standX, standY)))
-    local arrived = false
-    for attempt = 1, 30 do -- up to ~6 s
-        if attempt == 1 or attempt % 10 == 0 then FindPath(standX, standY) end
-        Sleep(200)
-        local me = GetLocal()
-        if me and me.pos and math.floor(me.pos.x / 32) == standX and math.floor(me.pos.y / 32) == standY then
-            arrived = true
-            break
-        end
-    end
+    local arrived = moveTo(standX, standY)
     do
         local me = GetLocal()
         local mx = me and me.pos and math.floor(me.pos.x / 32) or -1
@@ -508,7 +622,7 @@ local function takeChandeliers(requiredAmount)
     end
     if not arrived then
         textoverlay("`4[ERROR] `0Could not reach the magplant")
-        if PH then FindPath(PH.x, PH.y) end
+        if PH then moveTo(PH.x, PH.y) end
         return inv(ID_CHAND) >= requiredAmount
     end
     Sleep(300)
@@ -519,7 +633,7 @@ local function takeChandeliers(requiredAmount)
         if inv(ID_CHAND) >= requiredAmount then break end
         Sleep(500)
     end
-    if PH then FindPath(PH.x, PH.y) end
+    if PH then moveTo(PH.x, PH.y) end
     return inv(ID_CHAND) >= requiredAmount
 end
 
@@ -674,25 +788,19 @@ local function isCollidable(x, y)
     return tile == nil or tile.collidable
 end
 
--- CGT can't face left, so always stand on the LEFT of the display and face
--- right: the drop then lands on the display. Returns false if it can't stand
--- there; the caller must not drop anything in that case.
+-- Same as Bothax: for the left winner stand left of the display facing right,
+-- for the right winner stand right of it facing left. Returns false if it can't
+-- stand there; the caller must not drop anything in that case.
 local function drop(x, y)
     local me = GetLocal()
     local lx, ly = math.floor(me.pos.x / 32), math.floor(me.pos.y / 32)
     if math.abs(lx - x) > 8 or math.abs(ly - y) > 8 then return false end
-    if isCollidable(x, y) or isCollidable(x - 1, y) then return false end
+    if isCollidable(x, y) then return false end
 
-    local sx, sy = x - 1, y
-    SetLocalPos(sx * 32, sy * 32)
-    SendPacketRaw(false, {
-        type = 0,
-        x = sx * 32,
-        y = sy * 32,
-        px = -1,
-        py = -1,
-        state = 32 -- facing right
-    })
+    local side = 1
+    if winnerSide == "left" or (not winnerSide and isCollidable(x + 1, y)) then side = -1 end
+    if isCollidable(x + side, y) then return false end
+    moveRaw(x + side, y, side == 1)
     return true
 end
 
@@ -745,7 +853,7 @@ end
 
 local MAX_DROPPED_STACKS = 20
 local ITEMS_PER_STACK = 250
-local TAX_ARRIVE_DELAY = 500 -- ms to wait after moving before dropping tax
+local TAX_ARRIVE_DELAY = 900 -- ms to wait after moving before dropping tax
 
 local function taxCurrencyAmounts(amount)
     local black = math.floor(amount / 10000)
@@ -791,27 +899,13 @@ local function donationTileHasSpace(tile, amount)
     return stackCount <= MAX_DROPPED_STACKS
 end
 
--- Face right (CGT can't face left) at the given tile.
-local function faceRightAt(x, y)
-    SendPacketRaw(false, {
-        type = 0,
-        x = x * 32,
-        y = y * 32,
-        px = -1,
-        py = -1,
-        state = 32
-    })
-end
-
 local function tryDonateAt(tile, remainingTax)
     if not donationTileHasSpace(tile, remainingTax) then return remainingTax end
 
-    -- Move with a raw movement packet (same as the prize drop) instead of
-    -- FindPath, and move the local avatar too so client and server agree.
-    -- Stand on the LEFT of the donation display and face right.
-    local tx, ty = tile.x - 1, tile.y
-    SetLocalPos(tx * 32, ty * 32)
-    faceRightAt(tx, ty)
+    -- Same as Bothax: stand RIGHT of the donation display and face left
+    local tx, ty = tile.x + 1, tile.y
+    if isCollidable(tx, ty) then return remainingTax end
+    moveRaw(tx, ty, true)
     Sleep(TAX_ARRIVE_DELAY)
 
     local player = GetLocal()
@@ -820,8 +914,8 @@ local function tryDonateAt(tile, remainingTax)
 
     if playerX == tx and playerY == ty then
         local before = inventoryValueDL() + inv(ID_WL) / 100
-        faceRightAt(tx, ty)
-        Sleep(300)
+        moveRaw(tx, ty, true)
+        Sleep(700)
         dropTaxCurrency(remainingTax)
         Sleep(1200)
         local after = inventoryValueDL() + inv(ID_WL) / 100
@@ -1019,7 +1113,7 @@ AddHook("OnInput", "tp_click_handler", function(kind, sx, sy)
         if doKick and fastPlayerAction(wx, wy, "kick") then return end
         if doPull and fastPlayerAction(wx, wy, "pull") then return end
         if doTp then
-            FindPath(math.floor(wx / 32), math.floor(wy / 32))
+            moveTo(math.floor(wx / 32), math.floor(wy / 32))
         end
     end)
 end)
