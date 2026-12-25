@@ -229,6 +229,7 @@ local currencyCommandRunning = false
 local autoConvertPaused = false
 local ignoreCollectedMessages = false
 local pendingInventoryChecks = {}
+local gui = {rows = {}} -- native panel, see "Osas window" below
 
 local function resetBet()
     p1BetDL, p2BetDL = 0, 0
@@ -589,10 +590,14 @@ local function logGame()
     elseif winnerSide == "right" then
         winner = "Right (P2: " .. p2Name .. ")"
     end
-    local mark = winnerSide == "left" and "<" or (winnerSide == "right" and ">" or "=")
-    local log = string.format("#%d  %s %d %s %d %s  |  %s",
-        #gameLogs + 1, p1Name, p1Gems, mark, p2Gems, p2Name, formatSmartDL(p1BetDL))
+    -- Same columns as the Bothax table: # | Kiri | Kanan | Bet | Gems
+    local log = string.format("%d  |  %s%s  |  %s%s  |  %s  |  %d - %d", #gameLogs + 1,
+        winnerSide == "left" and "[WIN] " or "", p1Name,
+        winnerSide == "right" and "[WIN] " or "", p2Name,
+        formatSmartDL(p1BetDL), p1Gems, p2Gems)
     table.insert(gameLogs, 1, log)
+    table.insert(gui.rows, 1, {n = #gameLogs, p1 = p1Name, p2 = p2Name, winner = winnerSide,
+        bet = formatSmartDL(p1BetDL), g1 = p1Gems, g2 = p2Gems})
     refreshLogsUI()
 
     -- Snapshot values now; the webhook job runs later from the queue.
@@ -670,12 +675,13 @@ local function isCollidable(x, y)
 end
 
 -- CGT can't face left, so always stand on the LEFT of the display and face
--- right: the drop then lands on the display.
+-- right: the drop then lands on the display. Returns false if it can't stand
+-- there; the caller must not drop anything in that case.
 local function drop(x, y)
     local me = GetLocal()
     local lx, ly = math.floor(me.pos.x / 32), math.floor(me.pos.y / 32)
-    if math.abs(lx - x) > 8 or math.abs(ly - y) > 8 then return end
-    if isCollidable(x, y) or isCollidable(x - 1, y) then return end
+    if math.abs(lx - x) > 8 or math.abs(ly - y) > 8 then return false end
+    if isCollidable(x, y) or isCollidable(x - 1, y) then return false end
 
     local sx, sy = x - 1, y
     SetLocalPos(sx * 32, sy * 32)
@@ -687,6 +693,7 @@ local function drop(x, y)
         py = -1,
         state = 32 -- facing right
     })
+    return true
 end
 
 local function dropTaxCurrency(amount)
@@ -1002,6 +1009,7 @@ AddHook("OnInput", "tp_click_handler", function(kind, sx, sy)
     if not scriptEnabled then return end
     if kind ~= INPUT.PointerDown then return end
     if not (pull or kick or tpClick) then return end
+    if gui.hit(sx, sy) then return end -- clicked our own panel
 
     local wx, wy = Client.ScreenToWorld(sx, sy)
     if not wx then return end
@@ -1265,7 +1273,9 @@ local function announceGems(g1, g2)
 end
 
 local function dropPrize()
+    winnerSide = nil -- never carry over the previous game's winner (draws)
     autoConvertPaused = true
+    setProgress(0, "Counting gems...")
     setModfly(true)
 
     p1Gems = getGems(P1Pos)
@@ -1295,6 +1305,7 @@ local function dropPrize()
         Sleep(500)
         placeChandeliers()
         returnHostPosition()
+        setProgress(nil)
         autoConvertPaused = false
         setModfly(false)
         return
@@ -1303,7 +1314,15 @@ local function dropPrize()
 
     setProgress(0.1, "Paying winner...")
     local pos = (winnerSide == "left") and W1Pos or W2Pos
-    drop(pos.x, pos.y)
+    if not drop(pos.x, pos.y) then
+        local msg = "`4[WARNING] `0Can't reach the winner's display, prize NOT dropped. Pay "
+            .. totalPrizeDL .. " DL by hand."
+        textoverlay(msg); cLog(msg)
+        setProgress(nil)
+        autoConvertPaused = false
+        setModfly(false)
+        return
+    end
     Sleep(400)
 
     local blk = math.floor(totalPrizeDL / 10000)
@@ -1447,10 +1466,15 @@ local function bjRefund()
         local pos = side == "left" and W1Pos or W2Pos
         if bet > 0 then
             winnerSide = side
-            drop(pos.x, pos.y)
-            Sleep(500)
-            dropTaxCurrency(bet)
-            Sleep(600)
+            if drop(pos.x, pos.y) then
+                Sleep(500)
+                dropTaxCurrency(bet)
+                Sleep(600)
+            else
+                local msg = "`4[WARNING] `0Can't reach the " .. side .. " display, refund "
+                    .. bet .. " DL by hand."
+                textoverlay(msg); cLog(msg)
+            end
         end
     end
     winnerSide = nil
@@ -1785,47 +1809,75 @@ end
 ---------------------------------------------------------------------------
 local WIN = "btk"
 
+-- Same layout as the Bothax version: status on top, then GAME / CHEATS / LOGS.
+-- Tabs need CGT V1.52+; on older versions everything goes in the one window.
 local function buildUI()
-    UI.Window(WIN, {title = "Osas BTK Proxy", width = 400, height = 600})
+    UI.Window(WIN, {title = "Osas BTK Proxy", width = 400, height = 560, visible = false})
 
     UI.Text("st_state", {parent = WIN, text = "BTK HOSTER  |  Room ?   [ IDLE ]"})
     UI.Separator("sep_state", {parent = WIN})
+    UI.Text("hdr_players", {parent = WIN, text = "PLAYERS"})
     UI.Text("st_players", {parent = WIN, text = "-  vs  -"})
-    UI.Text("st_bet", {parent = WIN, text = "Bet: -"})
+    UI.Text("st_bet", {parent = WIN, text = "", visible = false})
+    UI.Text("st_prize", {parent = WIN, text = "", visible = false})
     UI.Text("st_gems", {parent = WIN, text = "Gems  Kiri 0 - 0 Kanan"})
-    UI.Text("st_inv", {parent = WIN, text = "Inventory: -"})
+    UI.Separator("sep_inv", {parent = WIN})
+    UI.Text("hdr_inv", {parent = WIN, text = "INVENTORY"})
+    UI.Text("st_inv", {parent = WIN, text = "-"})
     UI.Progress("st_progress", {parent = WIN, text = "", value = 0, visible = false})
 
-    UI.Separator("sep0", {parent = WIN})
-    UI.Text("hdr_controls", {parent = WIN, text = "CONTROLS"})
-    UI.Combo("cmb_mode", {parent = WIN, text = "Game mode", items = "BTK|BJ (21)", value = 1})
-    UI.Button("btn_take", {parent = WIN, text = "Take", width = 110, height = 70})
-    UI.SameLine("sl2", {parent = WIN})
-    UI.Button("btn_gems", {parent = WIN, text = "Gems", width = 110, height = 70, enabled = false})
-    UI.SameLine("sl3", {parent = WIN})
-    UI.Button("btn_drop", {parent = WIN, text = "Drop", width = 110, height = 70, enabled = false})
-    UI.Button("btn_center", {parent = WIN, text = "Return Center", width = 228, height = 34})
-    UI.SameLine("sl1", {parent = WIN})
-    UI.Button("btn_reset", {parent = WIN, text = "Reset Bet", width = 110, height = 34})
-    UI.Button("btn_testdrop", {parent = WIN, text = "Test Drop Winner (10 DL vs 10 DL)", width = 346, height = 30})
+    local hasTabs = type(UI.BeginTabBar) == "function"
+    if hasTabs then UI.BeginTabBar("tabs", {parent = WIN}) end
 
-    UI.Separator("sep2", {parent = WIN})
-    UI.Text("hdr_cheats", {parent = WIN, text = "CLICK ACTIONS   [ OFF ]"})
-    UI.Checkbox("chk_pull", {parent = WIN, text = "Fast Pull", value = false})
-    UI.SameLine("sl4", {parent = WIN})
-    UI.Checkbox("chk_kick", {parent = WIN, text = "Fast Kick", value = false})
-    UI.SameLine("sl5", {parent = WIN})
-    UI.Checkbox("chk_tp", {parent = WIN, text = "TP Click", value = false})
-    UI.Checkbox("chk_overlay", {parent = WIN, text = "Show tile overlay", value = true})
-    UI.Separator("sep_spam", {parent = WIN})
-    UI.Text("hdr_spam", {parent = WIN, text = "AUTO SPAM   [ IDLE ]"})
-    UI.Checkbox("chk_spam", {parent = WIN, text = "Enabled", value = false})
-    UI.Input("inp_spam", {parent = WIN, text = "Message", value = "", visible = false})
-    UI.Button("btn_spam", {parent = WIN, text = "Start Spam", width = 120, height = 30, visible = false})
+    local function tab(id, label, build)
+        if hasTabs then
+            UI.BeginTabItem(id, {text = label})
+            build(id)
+            UI.EndTabItem()
+        else
+            UI.Separator("sep_" .. id, {parent = WIN})
+            build(WIN)
+        end
+    end
 
-    UI.Separator("sep3", {parent = WIN})
-    UI.Text("hdr_logs", {parent = WIN, text = "GAME HISTORY   [ 0 GAMES ]"})
-    UI.Text("txt_logs", {parent = WIN, text = "No games yet."})
+    tab("tab_game", "GAME", function(p)
+        UI.Text("hdr_controls", {parent = p, text = "CONTROLS"})
+        UI.Text("lbl_mode", {parent = p, text = "Game mode"})
+        UI.SameLine("sl_mode1", {parent = p})
+        UI.Button("btn_mode_btk", {parent = p, text = "[ BTK ]", width = 80, height = 24})
+        UI.SameLine("sl_mode2", {parent = p})
+        UI.Button("btn_mode_bj", {parent = p, text = "BJ (21)", width = 80, height = 24})
+        UI.Text("st_bj", {parent = p, text = "", visible = false})
+        UI.Button("btn_take", {parent = p, text = "Take", width = 112, height = 70})
+        UI.SameLine("sl_take", {parent = p})
+        UI.Button("btn_gems", {parent = p, text = "Gems", width = 112, height = 70, enabled = false})
+        UI.SameLine("sl_gems", {parent = p})
+        UI.Button("btn_drop", {parent = p, text = "Drop", width = 112, height = 70, enabled = false})
+        UI.Button("btn_center", {parent = p, text = "Return Center", width = 232, height = 36})
+        UI.SameLine("sl_center", {parent = p})
+        UI.Button("btn_reset", {parent = p, text = "Reset Bet", width = 112, height = 36})
+        UI.Button("btn_testdrop", {parent = p, text = "Test Drop Winner (10 DL vs 10 DL)", width = 352, height = 30})
+    end)
+
+    tab("tab_cheats", "CHEATS", function(p)
+        UI.Text("hdr_cheats", {parent = p, text = "CLICK ACTIONS   [ OFF ]"})
+        UI.Checkbox("chk_pull", {parent = p, text = "Fast Pull", value = false})
+        UI.Checkbox("chk_kick", {parent = p, text = "Fast Kick", value = false})
+        UI.Checkbox("chk_tp", {parent = p, text = "TP Click", value = false})
+        UI.Checkbox("chk_overlay", {parent = p, text = "Show tile overlay", value = true})
+        UI.Separator("sep_spam", {parent = p})
+        UI.Text("hdr_spam", {parent = p, text = "AUTO SPAM   [ IDLE ]"})
+        UI.Checkbox("chk_spam", {parent = p, text = "Enabled", value = false})
+        UI.Input("inp_spam", {parent = p, text = "Message", value = "", visible = false})
+        UI.Button("btn_spam", {parent = p, text = "Start Spam", width = 120, height = 30, visible = false})
+    end)
+
+    tab("tab_logs", "LOGS", function(p)
+        UI.Text("hdr_logs", {parent = p, text = "GAME HISTORY   [ 0 GAMES ]"})
+        UI.Text("txt_logs", {parent = p, text = "No games yet."})
+    end)
+
+    if hasTabs then UI.EndTabBar() end
 end
 
 setProgress = function(fraction, label)
@@ -1834,6 +1886,9 @@ setProgress = function(fraction, label)
     else
         UI.Set("st_progress", {visible = true, value = math.max(0, math.min(1, fraction)), text = label or ""})
     end
+    gui.progress = fraction and math.max(0, math.min(1, fraction)) or nil
+    gui.progressText = label or ""
+    pcall(gui.refresh)
 end
 
 local showOverlay = true
@@ -1841,10 +1896,18 @@ local lastStatus = 0
 
 local function overlayTile(tile, r, g, b, label)
     local x, y = tile.x * 32, tile.y * 32
+    if gui.covers(x, y - 18, x + 32, y + 32) then return end
     Render.Rect({x = x, y = y, x2 = x + 32, y2 = y + 32, filled = false, thickness = 2, r = r, g = g, b = b, a = 220, world = true})
     if label then
         Render.Text({x = x + 4, y = y - 18, text = label, r = r, g = g, b = b, a = 255, world = true})
     end
+end
+
+-- Selected mode is shown in brackets; the other one is locked during a game.
+local function refreshModeButtons()
+    local free = totalPrizeDL <= 0 and not takeRunning and not bj.active
+    UI.Set("btn_mode_btk", {text = gameMode == "BTK" and "[ BTK ]" or "BTK", enabled = free or gameMode == "BTK"})
+    UI.Set("btn_mode_bj", {text = gameMode == "BJ" and "[ BJ (21) ]" or "BJ (21)", enabled = free or gameMode == "BJ"})
 end
 
 -- Called from the main loop about twice a second.
@@ -1857,27 +1920,32 @@ local function refreshStatus()
     local badge = bj.active and ("[ BJ R" .. bj.round .. "  " .. bj.g1 .. " - " .. bj.g2 .. " ]")
         or (takeRunning and "[ TAKING ]" or (hasBet and "[ LIVE ]" or "[ IDLE ]"))
     UI.Set("st_state", {text = "BTK HOSTER  |  Room " .. tostring(currentRoom or "?") .. "   " .. badge})
-    UI.Set("hdr_controls", {text = hasBet and ("CONTROLS   [ PRIZE " .. formatSmartDL(totalPrizeDL) .. " ]") or "CONTROLS"})
+    UI.Set("hdr_controls", {text = totalPrizeDL > 0 and ("CONTROLS   [ PRIZE " .. formatSmartDL(totalPrizeDL) .. " ]") or "CONTROLS"})
     UI.Set("hdr_cheats", {text = "CLICK ACTIONS   " .. ((pull and "[ PULL ]") or (kick and "[ KICK ]") or (tpClick and "[ TP ]") or "[ OFF ]")})
     UI.Set("hdr_spam", {text = "AUTO SPAM   " .. (spamRunning and "[ RUNNING ]" or "[ IDLE ]")})
     UI.Set("hdr_logs", {text = "GAME HISTORY   [ " .. #gameLogs .. " GAMES ]"})
     UI.Set("st_players", {text = (p1Name ~= "nil" and p1Name or "-") .. "   vs   " .. (p2Name ~= "nil" and p2Name or "-")})
-    if hasBet then
-        UI.Set("st_bet", {text = "Bet " .. formatSmartDL(p1BetDL) .. " vs " .. formatSmartDL(p2BetDL)
-            .. "  >  Win " .. formatSmartDL(totalPrizeDL) .. " (tax " .. formatSmartDL(currentTaxDL) .. ")"})
+    if totalPrizeDL > 0 then
+        UI.Set("st_bet", {visible = true, text = "Bet  " .. formatSmartDL(p1BetDL) .. "  vs  " .. formatSmartDL(p2BetDL)})
+        UI.Set("st_prize", {visible = true, text = "Prize  " .. formatSmartDL(totalPrizeDL) .. "  (tax " .. formatSmartDL(currentTaxDL) .. ")"})
     else
-        UI.Set("st_bet", {text = "Bet: -"})
+        UI.Set("st_bet", {visible = false})
+        UI.Set("st_prize", {visible = false})
     end
     local lead = g1 > g2 and "  < Kiri leads" or (g2 > g1 and "  Kanan leads >" or "  tied")
     UI.Set("st_gems", {text = "Gems  Kiri " .. g1 .. " - " .. g2 .. " Kanan" .. lead})
-    UI.Set("st_inv", {text = string.format("Inventory  %d Black | %d BGL | %d DL | %d Chand",
+    UI.Set("st_inv", {text = string.format("%d Black | %d BGL | %d DL | %d Chand",
         inv(ID_BLACK), inv(ID_BGL), inv(ID_DL), inv(ID_CHAND))})
 
     UI.Set("btn_take", {enabled = not takeRunning and totalPrizeDL <= 0 and not bj.active, text = takeRunning and "Taking..." or "Take"})
     UI.Set("btn_gems", {enabled = hasBet})
     UI.Set("btn_drop", {enabled = hasBet})
     UI.Set("btn_testdrop", {enabled = not hasBet and not takeRunning and not bj.active})
-    UI.Set("cmb_mode", {enabled = totalPrizeDL <= 0 and not takeRunning and not bj.active})
+    refreshModeButtons()
+    UI.Set("st_bj", {visible = bj.active and true or false, text = bj.active
+        and string.format("BJ round %d  |  Kiri %d - %d Kanan  (target %d)", bj.round, bj.g1, bj.g2, BJ_TARGET) or ""})
+
+    pcall(gui.refresh, g1, g2)
 
     Render.Begin()
     if showOverlay and D1Pos then
@@ -1893,10 +1961,12 @@ local function refreshStatus()
     if showOverlay then
         pcall(drawBtkHud,
             function(x1, y1, x2, y2, c, filled)
+                if gui.covers(x1, y1, x2, y2) then return end
                 Render.Rect({x = x1, y = y1, x2 = x2, y2 = y2, filled = filled and true or false, thickness = 2,
                     r = c[1], g = c[2], b = c[3], a = c[4], world = true})
             end,
             function(x, y, str, c)
+                if gui.covers(x, y, x + #str * 7, y + 14) then return end
                 Render.Text({x = x, y = y, text = str, r = c[1], g = c[2], b = c[3], a = c[4], world = true})
             end,
             g1, g2)
@@ -1907,15 +1977,16 @@ end
 
 refreshLogsUI = function()
     local shown = {}
-    for i = 1, math.min(#gameLogs, 6) do shown[#shown + 1] = gameLogs[i] end
-    UI.Set("txt_logs", {text = #shown > 0 and table.concat(shown, "\n") or "No games yet."})
+    for i = 1, math.min(#gameLogs, 30) do shown[#shown + 1] = gameLogs[i] end
+    UI.Set("txt_logs", {text = #shown > 0 and ("#  |  Kiri  |  Kanan  |  Bet  |  Gems\n" .. table.concat(shown, "\n")) or "No games yet."})
 end
 
 local function asBool(value)
     return value == true or value == 1 or value == "1" or value == "true"
 end
 
-AddHook("OnUI", "btk_ui_events", function(id, event, value)
+-- Shared by the panel and the plain window.
+function gui.action(id, event, value)
     if not scriptEnabled then return end
 
     if id == "btn_center" and event == "click" then
@@ -1930,16 +2001,17 @@ AddHook("OnUI", "btk_ui_events", function(id, event, value)
             textoverlay("`4[WAIT] `0BJ game is running")
         elseif takeRunning then
             textoverlay("`4[WAIT] `0Take is still running")
+        elseif gui.progress then
+            textoverlay("`4[WAIT] `0Payout is still running")
         else
             resetBet()
             textoverlay("`2[RESET] `0Bet reset")
         end
-    elseif id == "cmb_mode" and event == "change" then
-        if totalPrizeDL > 0 or takeRunning or bj.active then
-            UI.Set("cmb_mode", {value = gameMode == "BJ" and 2 or 1})
-        else
-            gameMode = (tonumber(value) == 2) and "BJ" or "BTK"
+    elseif (id == "btn_mode_btk" or id == "btn_mode_bj") and event == "click" then
+        if totalPrizeDL <= 0 and not takeRunning and not bj.active then
+            gameMode = id == "btn_mode_bj" and "BJ" or "BTK"
         end
+        refreshModeButtons()
     elseif id == "btn_testdrop" and event == "click" then
         startTestDrop()
     elseif id == "btn_take" and event == "click" then
@@ -1959,7 +2031,7 @@ AddHook("OnUI", "btk_ui_events", function(id, event, value)
     elseif id == "btn_drop" and event == "click" then
         if totalPrizeDL == 0 then
             ngomong("`4[ERROR] `0No bet collected.")
-        else
+        elseif not gui.progress then -- ignore a second click while paying
             dropWin = true
         end
     elseif id == "chk_pull" and event == "change" then
@@ -1970,6 +2042,7 @@ AddHook("OnUI", "btk_ui_events", function(id, event, value)
         if kick then pull = false; UI.Set("chk_pull", {value = false}) end
     elseif id == "chk_overlay" and event == "change" then
         showOverlay = asBool(value)
+        gui.overlay = showOverlay
     elseif id == "chk_tp" and event == "change" then
         tpClick = asBool(value)
     elseif id == "chk_spam" and event == "change" then
@@ -1995,7 +2068,519 @@ AddHook("OnUI", "btk_ui_events", function(id, event, value)
             UI.Set("btn_spam", {text = "Spam Running"})
         end
     end
-end)
+end
+AddHook("OnUI", "btk_ui_events", gui.action)
+
+---------------------------------------------------------------------------
+-- Osas window: the Bothax layout and colours, drawn by the game (Proton) so it
+-- can have colours and real item icons. Laid out in a 420 x 530 space, scaled.
+-- Rules learned from the real game: every part needs its own borderColor, and
+-- nothing may be thinner than ~17 px or its border breaks.
+-- If Proton can't draw it, the plain UI window above is shown instead.
+---------------------------------------------------------------------------
+do
+    local TITLE = "Osas BTK Proxy"
+    local W, H, HIDE = 420, 530, -6000
+    local PAGE_Y, PAGE_X = 262, 0
+    local k, ox, oy = 1, nil, nil
+    local zoom = 1
+    local open, page = true, "game"
+
+    -- Proton packs colours as 0xBBGGRRAA
+    local function rgb(r, g, b, a) return (b << 24) | (g << 16) | (r << 8) | (a or 255) end
+    local COL = {
+        bg = rgb(20, 18, 23, 245), card = rgb(33, 27, 37), section = rgb(52, 26, 44), title = rgb(133, 36, 92),
+        pink = rgb(255, 140, 217), tab = rgb(82, 26, 59), tabOn = rgb(168, 48, 116), grey = rgb(64, 66, 77),
+        off = rgb(38, 36, 43), text = rgb(245, 237, 242), mute = rgb(170, 160, 172), dim = rgb(112, 106, 116),
+        green = rgb(89, 230, 115), greenBtn = rgb(36, 148, 82), blueBtn = rgb(41, 107, 204), redBtn = rgb(184, 51, 56),
+        amberBtn = rgb(204, 148, 31), red = rgb(255, 102, 102), gold = rgb(255, 217, 77), blue = rgb(89, 191, 255),
+        black = rgb(191, 140, 255), dl = rgb(140, 215, 255),
+    }
+
+    local cache, base, texts, widths, dirty = {}, {}, {}, {}, {}
+    local probe = {small = {h = 22, cw = 10, scaled = true}, large = {h = 36, cw = 17, scaled = true}}
+
+    local function px(v) return math.floor(v * k + 0.5) end
+
+    -- Sends only the properties that changed. A full queue is retried next time.
+    local function set(id, props)
+        local old, send = cache[id], nil
+        if not old then old = {}; cache[id] = old end
+        if props.color and old.borderColor and not props.borderColor then props.borderColor = props.color end
+        for key, value in pairs(props) do
+            if old[key] ~= value then send = send or {}; send[key] = value end
+        end
+        if send and Proton.Set(id, send) then
+            for key, value in pairs(send) do old[key] = value end
+        end
+    end
+
+    -- Only used while building, on the main script (Sleep is allowed there).
+    local made = 0
+    local function create(kind, id, props)
+        for _ = 1, 40 do
+            if Proton.Create(kind, id, props) then break end
+            Sleep(25)
+        end
+        made = made + 1
+        if made % 10 == 0 then Sleep(20) end
+        local c = {}
+        for key, value in pairs(props) do c[key] = value end
+        cache[id] = c
+    end
+
+    local function box(id, parent, x, y, w, h, color, border)
+        create("panel", id, {parent = parent, x = px(x), y = px(y), width = px(w), height = math.max(17, px(h)),
+            color = color, borderColor = border or color})
+    end
+
+    local function button(id, parent, x, y, w, h, color)
+        create("button", id, {parent = parent, x = px(x), y = px(y), width = px(w), height = math.max(17, px(h)), text = "",
+            color = color, borderColor = color})
+    end
+
+    -- Item icon without the inventory frame, centred on x, y.
+    local function icon(id, parent, x, y, itemID, size)
+        local scale = size * k / 32
+        create("item", id, {parent = parent, x = px(x - size / 2), y = px(y - size / 2), itemID = itemID, frameType = -1,
+            scaleX = scale, scaleY = scale})
+    end
+
+    local function textWidth(t, str)
+        local clean = str:gsub("`.", "")
+        return widths[t.font .. t.size .. str] or #clean * probe[t.font].cw * t.fs
+    end
+
+    local function textX(t, str)
+        if t.align == "c" then return math.floor(t.x * k - textWidth(t, str) / 2 + 0.5) end
+        if t.align == "r" then return math.floor(t.x * k - textWidth(t, str) + 0.5) end
+        return px(t.x)
+    end
+
+    local function label(id, parent, x, y, str, size, color, align)
+        local font = size * k >= 22 and "large" or "small"
+        local t = {x = x, size = size, font = font, align = align, fs = size * k / probe[font].h}
+        texts[id] = t
+        create("text", id, {parent = parent, x = textX(t, str), y = px(y), text = str, font = font, fontScale = t.fs, color = color})
+        if align then dirty[id] = 4 end
+    end
+
+    local function setText(id, str, color)
+        local t, c = texts[id], cache[id]
+        if not t or not c then return end
+        if c.text ~= str and t.align then dirty[id] = 4 end
+        set(id, {text = str, color = color or c.color, x = textX(t, str)})
+    end
+
+    -- Text width is only known after the game has drawn it, so centred and
+    -- right-aligned texts are corrected with the real width shortly after.
+    local function realign()
+        for id, left in pairs(dirty) do
+            local t, c, live = texts[id], cache[id], Proton.Get(id)
+            if live and live.text == c.text and (tonumber(live.width) or 0) > 0 then
+                widths[t.font .. t.size .. c.text] = live.width * (probe[t.font].scaled and 1 or t.fs)
+                set(id, {x = textX(t, c.text)})
+                dirty[id] = nil
+            else
+                dirty[id] = left > 1 and left - 1 or nil
+            end
+        end
+    end
+
+    local function clip(str, n)
+        str = tostring(str or "-")
+        if str == "nil" or str == "" then str = "-" end
+        return #str > n and (str:sub(1, n - 2) .. "..") or str
+    end
+
+    local function measureFonts()
+        for font, p in pairs(probe) do
+            Proton.Create("text", "probe1" .. font, {x = HIDE, y = 0, text = "Osas BTK 0123", font = font, fontScale = 1})
+            Proton.Create("text", "probe2" .. font, {x = HIDE, y = 0, text = "Osas BTK 0123", font = font, fontScale = 0.5})
+        end
+        for _ = 1, 20 do
+            Sleep(50)
+            if Proton.Get("probe2small") and Proton.Get("probe2large") then break end
+        end
+        for font, p in pairs(probe) do
+            local a, b = Proton.Get("probe1" .. font), Proton.Get("probe2" .. font)
+            local aw, ah = a and tonumber(a.width) or 0, a and tonumber(a.height) or 0
+            if aw > 0 and ah > 0 then
+                p.h, p.cw = ah, aw / 13
+                local bw = b and tonumber(b.width) or 0
+                p.scaled = not (bw > aw * 0.9)
+            end
+            Proton.Remove("probe1" .. font)
+            Proton.Remove("probe2" .. font)
+        end
+    end
+
+    ----------------------------------------------------------------- pages
+    local PAGES = {{"game", "GAME"}, {"cheats", "CHEATS"}, {"logs", "LOGS"}}
+    local TOGGLES = {
+        {id = "chk_pull", icon = 32, name = "Fast Pull", about = "Tap a player to pull them"},
+        {id = "chk_kick", icon = 18, name = "Fast Kick", about = "Tap a player to kick them"},
+        {id = "chk_tp", icon = ID_WL, name = "TP Click", about = "Tap a tile to go there"},
+        {id = "chk_overlay", icon = 112, name = "Tile overlay", about = "Gem boxes and score"},
+        {id = "chk_spam", icon = ID_CHAND, name = "Auto Spam", about = ""},
+    }
+    local LOG_ROWS = 8
+
+    local function showPage(name)
+        page = name
+        for _, p in ipairs(PAGES) do
+            local on = p[1] == name
+            Proton.Set("page_" .. p[1], {x = on and PAGE_X or HIDE, y = px(PAGE_Y)})
+            set("tab_" .. p[1], {color = on and COL.tabOn or COL.tab})
+            setText("tabt_" .. p[1], p[2], on and COL.text or COL.mute)
+        end
+    end
+
+    local function setOpen(value)
+        open = value
+        Proton.StopAnimation("osas", "position")
+        if open then
+            Proton.Set("osas", {x = ox, y = oy + px(16)})
+            Proton.Animate("osas", {property = "position", x = ox, y = oy, duration = 180, ease = "easeOut"})
+        else
+            Proton.Set("osas", {x = HIDE, y = oy})
+        end
+        Proton.Set("mini", {x = open and HIDE or px(10), y = gui.miniY})
+    end
+
+    function gui.build()
+        if type(Proton) ~= "table" or not Proton.Create then return false end
+        local screen = Client.GetScreen()
+        if not screen or (screen.width or 0) <= 0 then return false end
+        if not ox and type(LoadTextFile) == "function" then
+            local ok, saved = pcall(LoadTextFile, "osas_size")
+            zoom = math.max(0.8, math.min(1.6, ok and tonumber(saved) or 1))
+        end
+        -- About the size of the Bothax window, never bigger than the screen.
+        k = math.max(0.85, math.min(2.2, screen.width * 0.5 / W, screen.height * 0.76 / H)) * zoom
+        k = math.max(0.85, math.min(k, (screen.width - 10) / W, (screen.height - 10) / H))
+        ox = math.floor(math.max(0, math.min(screen.width - W * k, ox or 14)))
+        oy = math.floor(math.max(0, math.min(screen.height - H * k, oy or (screen.height - H * k) / 2)))
+        gui.miniY = math.floor(screen.height * 0.45)
+        cache, texts, widths, dirty, made = {}, {}, {}, {}, 0
+        gui.sw = {}
+
+        measureFonts()
+
+        -- Built off screen, then shown when it is complete.
+        create("panel", "osas", {x = HIDE, y = oy, width = px(W), height = px(H), color = COL.bg, borderColor = COL.tabOn, clickable = true})
+        for _ = 1, 30 do
+            if Proton.Get("osas") or gui.failed then break end
+            Sleep(50)
+        end
+        if not Proton.Get("osas") or gui.failed then
+            Proton.Clear()
+            return false
+        end
+
+        -- title bar
+        box("title", "osas", 8, 8, 404, 36, COL.title)
+        icon("logo", "title", 22, 18, ID_CHAND, 26)
+        label("title_t", "title", 44, 9, TITLE, 18, COL.text)
+        for i, b in ipairs({{"p_smaller", "-"}, {"p_bigger", "+"}, {"p_close", "X"}}) do
+            local x = 292 + (i - 1) * 36
+            button(b[1], "title", x, 4, 32, 28, COL.tab)
+            label(b[1] .. "_t", "title", x + 16, 9, b[2], 16, COL.text, "c")
+        end
+
+        -- status
+        label("room", "osas", 16, 52, "BTK Hoster", 16, COL.pink)
+        label("badge", "osas", 404, 52, "[ IDLE ]", 16, COL.gold, "r")
+
+        -- players and score
+        box("score", "osas", 8, 76, 404, 92, COL.card)
+        label("s_ln", "score", 14, 9, "-", 16, COL.text)
+        label("s_vs", "score", 202, 9, "vs", 15, COL.mute, "c")
+        label("s_rn", "score", 390, 9, "-", 16, COL.text, "r")
+        label("s_l", "score", 14, 38, "Kiri", 15, COL.mute)
+        label("s_lg", "score", 172, 30, "0", 30, COL.gold, "r")
+        icon("s_gem", "score", 202, 46, 112, 34)
+        label("s_rg", "score", 232, 30, "0", 30, COL.gold)
+        label("s_r", "score", 390, 38, "Kanan", 15, COL.mute, "r")
+        label("s_bet", "score", 202, 68, "No bet yet", 15, COL.mute, "c")
+
+        -- inventory, with the real lock icons
+        box("invbox", "osas", 8, 174, 404, 40, COL.card)
+        for i, v in ipairs({{ID_BLACK, COL.black}, {ID_BGL, COL.blue}, {ID_DL, COL.dl}, {ID_CHAND, COL.gold}}) do
+            local x = 10 + (i - 1) * 99
+            icon("inv_i" .. i, "invbox", x + 14, 20, v[1], 28)
+            label("inv_t" .. i, "invbox", x + 34, 11, "0", 17, v[2])
+        end
+
+        -- tabs
+        for i, p in ipairs(PAGES) do
+            local x = 8 + (i - 1) * 136
+            button("tab_" .. p[1], "osas", x, 221, 132, 34, COL.tab)
+            label("tabt_" .. p[1], "osas", x + 66, 230, p[2], 16, COL.mute, "c")
+            create("container", "page_" .. p[1], {parent = "osas", x = HIDE, y = px(PAGE_Y), width = px(W), height = px(230)})
+        end
+
+        -- GAME
+        label("mode_t", "page_game", 16, 8, "Game mode", 16, COL.mute)
+        button("m_btk", "page_game", 144, 0, 132, 32, COL.greenBtn)
+        label("m_btk_t", "page_game", 210, 8, "BTK", 16, COL.text, "c")
+        button("m_bj", "page_game", 280, 0, 132, 32, COL.grey)
+        label("m_bj_t", "page_game", 346, 8, "BJ (21)", 16, COL.mute, "c")
+        for i, c in ipairs({{"btn_take", ID_CHAND, "Take"}, {"btn_gems", 112, "Gems"}, {"btn_drop", ID_BGL, "Drop"}}) do
+            local x = 8 + (i - 1) * 136
+            button("p_" .. c[1], "page_game", x, 38, 132, 94, COL.off)
+            icon("i_" .. c[1], "page_game", x + 66, 73, c[2], 42)
+            label("t_" .. c[1], "page_game", x + 66, 103, c[3], 18, COL.text, "c")
+        end
+        for _, c in ipairs({{"btn_center", 8, 138, 200, "Return Center", COL.grey}, {"btn_reset", 212, 138, 200, "Reset Bet", COL.redBtn},
+            {"btn_testdrop", 8, 180, 404, "Test Drop Winner (10 DL vs 10 DL)", COL.amberBtn}}) do
+            button("p_" .. c[1], "page_game", c[2], c[3], c[4], 38, c[6])
+            label("t_" .. c[1], "page_game", c[2] + c[4] / 2, c[3] + 11, c[5], 16, COL.text, "c")
+        end
+
+        -- CHEATS
+        for i, t in ipairs(TOGGLES) do
+            local row = "row" .. i
+            box(row, "page_cheats", 8, (i - 1) * 45, 404, 42, COL.card)
+            icon("ri" .. i, row, 24, 21, t.icon, 28)
+            label("rn" .. i, row, 48, 5, t.name, 16, COL.text)
+            label("ra" .. i, row, 48, 23, t.about, 13, COL.mute)
+            button("sw" .. i, row, 334, 7, 60, 28, COL.grey)
+            box("kn" .. i, row, 337, 10, 22, 22, COL.text)
+        end
+        button("p_spamedit", "row5", 262, 7, 66, 28, COL.blueBtn)
+        label("spamedit_t", "row5", 295, 13, "Edit", 15, COL.text, "c")
+
+        -- LOGS
+        box("logbox", "page_logs", 8, 0, 404, 222, COL.card)
+        label("log_h", "logbox", 14, 8, "No games yet", 16, COL.pink)
+        for i = 1, LOG_ROWS do
+            local y = 32 + (i - 1) * 23
+            label("ln" .. i, "logbox", 14, y, "", 15, COL.text)
+            label("lg" .. i, "logbox", 312, y, "", 15, COL.gold, "r")
+            label("lb" .. i, "logbox", 392, y, "", 15, COL.blue, "r")
+        end
+
+        -- footer: what the script is doing, with a bar behind it
+        box("prog_bg", "osas", 8, 490, 404, 30, COL.card)
+        box("prog", "osas", 8, 490, 40, 30, COL.card)
+        label("foot", "osas", 210, 497, "", 15, COL.mute, "c")
+
+        -- small button shown while the window is closed
+        button("mini", "", HIDE, 0, 56, 56, COL.title)
+        icon("mini_i", "mini", 28, 28, ID_CHAND, 38)
+
+        showPage(page)
+        gui.ready = true
+        gui.refresh()
+        setOpen(open)
+        return true
+    end
+
+    -- Runs as a job on the main loop (it has to Sleep).
+    local function resize(step)
+        local value = math.max(0.8, math.min(1.6, zoom + step))
+        if math.abs(value - zoom) < 0.01 then return end
+        zoom = value
+        gui.ready = false
+        Proton.Clear()
+        Sleep(120)
+        local ok, built = pcall(gui.build)
+        if not ok or not built then
+            gui.ready = false
+            pcall(function() Proton.Clear() end)
+            UI.Set(WIN, {visible = true})
+        end
+        if type(SaveTextFile) == "function" then pcall(SaveTextFile, "osas_size", string.format("%.1f", zoom)) end
+    end
+
+    ----------------------------------------------------------------- refresh
+    local lastG1, lastG2 = 0, 0
+
+    function gui.refresh(g1, g2)
+        if not gui.ready then return end
+        lastG1, lastG2 = g1 or lastG1, g2 or lastG2
+        g1, g2 = lastG1, lastG2
+        local paying = gui.progress and not takeRunning
+        if paying and winnerSide then g1, g2 = p1Gems, p2Gems end -- already collected while paying
+
+        local hasBet = totalPrizeDL > 0 and not bj.active
+        local free = totalPrizeDL <= 0 and not bj.active and not takeRunning and not paying
+
+        setText("room", "BTK Hoster  |  Room " .. tostring(currentRoom or "?"))
+        local badge, bc = "[ IDLE ]", COL.gold
+        if takeRunning then badge, bc = "[ TAKING ]", COL.blue
+        elseif paying then badge, bc = "[ PAYING ]", COL.green
+        elseif bj.active then badge, bc = "[ BJ ROUND " .. bj.round .. " ]", COL.blue
+        elseif hasBet then badge, bc = "[ LIVE ]", COL.green end
+        setText("badge", badge, bc)
+
+        setText("s_ln", clip(p1Name, 17))
+        setText("s_rn", clip(p2Name, 17))
+        local c1 = g1 > g2 and COL.green or (g1 < g2 and COL.red or COL.gold)
+        local c2 = g2 > g1 and COL.green or (g2 < g1 and COL.red or COL.gold)
+        if bj.active then
+            c1 = g1 > BJ_TARGET and COL.red or (g1 == BJ_TARGET and COL.green or COL.text)
+            c2 = g2 > BJ_TARGET and COL.red or (g2 == BJ_TARGET and COL.green or COL.text)
+        end
+        setText("s_lg", tostring(g1), c1)
+        setText("s_rg", tostring(g2), c2)
+        if paying and winnerSide then
+            setText("s_bet", winnerSide == "left" and "KIRI WINS!" or "KANAN WINS!", COL.green)
+        elseif totalPrizeDL > 0 then
+            setText("s_bet", formatSmartDL(p1BetDL) .. " vs " .. formatSmartDL(p2BetDL) .. "   Prize " .. formatSmartDL(totalPrizeDL)
+                .. "   Tax " .. formatSmartDL(currentTaxDL), COL.green)
+        else
+            setText("s_bet", "No bet yet", COL.mute)
+        end
+
+        for i, id in ipairs({ID_BLACK, ID_BGL, ID_DL, ID_CHAND}) do setText("inv_t" .. i, tostring(inv(id))) end
+
+        local function state(id, on, color)
+            set("p_" .. id, {enabled = on, color = on and color or COL.off})
+            setText("t_" .. id, cache["t_" .. id].text, on and COL.text or COL.dim)
+            if cache["i_" .. id] then set("i_" .. id, {alpha = on and 1 or 0.35}) end
+        end
+        setText("t_btn_take", takeRunning and "Taking..." or "Take")
+        state("btn_take", free, COL.blueBtn)
+        state("btn_gems", hasBet, COL.amberBtn)
+        state("btn_drop", hasBet and not paying, COL.greenBtn)
+        state("btn_reset", not paying and not takeRunning and not bj.active, COL.redBtn)
+        state("btn_testdrop", free, COL.amberBtn)
+        for _, m in ipairs({{"m_btk", "BTK"}, {"m_bj", "BJ"}}) do
+            local on = gameMode == m[2]
+            set(m[1], {color = on and COL.greenBtn or (free and COL.grey or COL.off), enabled = on or free})
+            setText(m[1] .. "_t", cache[m[1] .. "_t"].text, on and COL.text or (free and COL.mute or COL.dim))
+        end
+
+        local values = {pull, kick, tpClick, gui.overlay ~= false, spamEnabled}
+        for i = 1, 5 do
+            local v = values[i] and true or false
+            set("sw" .. i, {color = v and COL.greenBtn or COL.grey})
+            if gui.sw[i] ~= v then
+                gui.sw[i] = v
+                Proton.Animate("kn" .. i, {property = "position", x = px(v and 369 or 337), y = px(10), duration = 140, ease = "smooth"})
+            end
+        end
+        setText("ra5", spamMessage ~= "" and clip(spamMessage:gsub("`.", ""), 26) or "Press Edit to set a message")
+
+        local rows = gui.rows
+        setText("log_h", #rows == 0 and "No games yet" or ("Game History  [ " .. #rows .. " ]"))
+        for i = 1, LOG_ROWS do
+            local g = rows[i]
+            if g then
+                local a, b = clip(g.p1, 11), clip(g.p2, 11)
+                if g.winner == "left" then a = "`2" .. a .. "``" elseif g.winner == "right" then b = "`2" .. b .. "``" end
+                setText("ln" .. i, g.n .. ". " .. a .. " vs " .. b)
+                setText("lg" .. i, g.g1 .. " - " .. g.g2)
+                setText("lb" .. i, g.bet)
+            end
+        end
+
+        if gui.progress then
+            setText("foot", gui.progressText ~= "" and gui.progressText or "Working...", COL.text)
+            set("prog", {color = COL.tabOn, width = math.max(px(40), px(404 * gui.progress))})
+        else
+            setText("foot", bj.active and ("Round " .. bj.round .. ", closest to " .. BJ_TARGET .. " wins")
+                or (hasBet and "Highest gems win" or (takeRunning and "Taking bets..." or "Ready")), COL.mute)
+            set("prog", {color = COL.card, width = px(40)})
+        end
+        realign()
+    end
+
+    ----------------------------------------------------------------- input
+    -- True when a screen point is on the panel, so Pull/Kick/TP ignore it.
+    function gui.hit(x, y)
+        if not gui.ready then return false end
+        if open then return x >= ox and x <= ox + W * k and y >= oy and y <= oy + H * k end
+        return x >= px(10) and x <= px(66) and y >= gui.miniY and y <= gui.miniY + px(56)
+    end
+
+    -- True when a world box is (partly) behind the window: the game draws the
+    -- tile overlay on top of everything, so those shapes are left out.
+    function gui.covers(x1, y1, x2, y2)
+        if not gui.ready or not open then return false end
+        local ax, ay = Client.WorldToScreen(x1, y1)
+        local bx, by = Client.WorldToScreen(x2 or x1, y2 or y1)
+        if type(ax) ~= "number" or type(bx) ~= "number" then return false end
+        return bx > ox and ax < ox + W * k and by > oy and ay < oy + H * k
+    end
+
+    local function askSpam()
+        local msg = spamMessage:gsub("[|\r\n]", " ")
+        Client.ShowDialog("set_default_color|`o\nadd_label|big|`wOsas Auto Spam|left|\nadd_spacer|small|\n"
+            .. "add_text_input|osas_msg|Message:|" .. msg .. "|120|\nend_dialog|osas_spam|Cancel|Save|\n")
+    end
+
+    AddHook("OnDialogResult", "osas_dialog", function(text)
+        text = tostring(text or "")
+        if not text:find("dialog_name|osas_spam", 1, true) then return end
+        local msg = text:match("osas_msg|([^\r\n]*)")
+        if not msg then return end
+        spamMessage = msg
+        if msg == "" and spamEnabled then gui.action("chk_spam", "change", false) end
+        gui.refresh()
+    end)
+
+    AddHook("OnProtonEvent", "osas_click", function(id, event)
+        if not gui.ready or event ~= "click" then return end
+        if id == "p_close" then setOpen(false) return end
+        if id == "mini" then setOpen(true) return end
+        if id == "p_smaller" or id == "p_bigger" then
+            queue(function() resize(id == "p_bigger" and 0.1 or -0.1) end)
+            return
+        end
+        if id == "p_spamedit" then askSpam() return end
+
+        local tab = id:match("^tab_(%a+)$")
+        if tab then showPage(tab) return end
+
+        local n = tonumber(id:match("^sw(%d)$"))
+        if n == 5 then
+            if not spamEnabled and spamMessage == "" then askSpam() return end
+            local keep, turnOn = spamMessage, not spamEnabled
+            gui.action("chk_spam", "change", turnOn)
+            spamMessage = keep
+            if turnOn then
+                spamRunning, type25SpamAllowed, nextSpamTime = true, true, os.time()
+            end
+        elseif n then
+            local now = ({pull, kick, tpClick, gui.overlay ~= false})[n]
+            gui.action(TOGGLES[n].id, "change", not now)
+        elseif id == "m_btk" then gui.action("btn_mode_btk", "click", 1)
+        elseif id == "m_bj" then gui.action("btn_mode_bj", "click", 1)
+        elseif id:sub(1, 6) == "p_btn_" then
+            if cache[id] and cache[id].enabled == false then return end
+            gui.action(id:sub(3), "click", 1)
+        end
+        gui.refresh()
+    end)
+
+    AddHook("OnProtonResult", "osas_result", function(id, op, ok, err)
+        if op == "create" and ok ~= 1 and ok ~= true then
+            if id == "osas" then gui.failed = true end
+            LogToConsole("`4[Osas] panel part " .. tostring(id) .. " failed: " .. tostring(err))
+        end
+    end)
+
+    -- Drag the panel by its header.
+    local grabX, grabY
+    AddHook("OnInput", "osas_drag", function(kind, x, y)
+        if not gui.ready or not open then return end
+        if kind == INPUT.PointerDown then
+            local dx, dy = x - ox, y - oy
+            if dx >= 0 and dx < px(292) and dy >= 0 and dy < px(48) then grabX, grabY = dx, dy end
+        elseif kind == INPUT.PointerUp then
+            grabX = nil
+        elseif kind == INPUT.PointerDrag and grabX then
+            local screen = Client.GetScreen()
+            ox = math.floor(math.max(0, math.min(screen.width - W * k, x - grabX)))
+            oy = math.floor(math.max(0, math.min(screen.height - H * k, y - grabY)))
+            Proton.StopAnimation("osas", "position")
+            Proton.Set("osas", {x = ox, y = oy})
+        end
+    end)
+end
 
 ---------------------------------------------------------------------------
 -- Startup
@@ -2005,6 +2590,13 @@ if valid then
     scriptEnabled = true
     setModfly(false)
     buildUI()
+    local okPanel, panel = pcall(gui.build)
+    if not okPanel or not panel then
+        if not okPanel then LogToConsole("`4[Osas] panel error: " .. tostring(panel)) end
+        gui.ready = false
+        pcall(function() Proton.Clear() end)
+        UI.Set(WIN, {visible = true})
+    end
     deployShadowFarm()
     ngomong("`2[START] `0Osas BTK Proxy is `2running")
     updateBar()
