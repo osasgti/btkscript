@@ -457,21 +457,22 @@ do
     end
 
     local function newMap()
-        local known = {}
-        return function(x, y) -- true when the avatar can be on this tile
+        local known, solid = {}, {}
+        return function(x, y, allowSolid) -- true when the avatar can be on this tile
             local key = y * 1000 + x
             if known[key] == nil then
                 local tile, free = safeTile(x, y), false
                 if tile then
                     free = not tile.collidable or tile.coltype == 2 -- 2 = platform
-                    if free and tile.fg ~= 0 then
+                    if tile.fg ~= 0 then
                         local ok, info = pcall(GetItemInfo, tile.fg)
-                        if ok and info and DEADLY[info.type] then free = false end
+                        if ok and info and DEADLY[info.type] then free, tile.collidable = false, false end
                     end
+                    solid[key] = tile.collidable and true or false
                 end
                 known[key] = free
             end
-            return known[key]
+            return known[key] or (allowSolid and solid[key]) or false
         end
     end
 
@@ -522,9 +523,9 @@ do
         return true
     end
 
-    -- For payouts (Ghost Fly is on): moves of up to MOVE_BLOCKS that may pass a
-    -- wall but always land on a free tile. Fewest moves first, or nil.
-    local function jumpRoute(free, sx, sy, tx, ty)
+    -- Moves of up to MOVE_BLOCKS that may pass a wall but land on a free tile
+    -- (or, with allowSolid, inside a thick wall). Fewest moves first, or nil.
+    local function jumpRoute(free, sx, sy, tx, ty, detour, allowSolid)
         if not free(tx, ty) then return nil end
         local list, seen, i = {{x = sx, y = sy}}, {[sy * 1000 + sx] = true}, 1
         while list[i] do
@@ -542,9 +543,8 @@ do
                 for dy = -left, left do
                     local x, y = node.x + dx, node.y + dy
                     local key = y * 1000 + x
-                    -- stay near the two ends, payouts are always close by
-                    if not seen[key] and math.abs(x - tx) + math.abs(y - ty) <= math.abs(sx - tx) + math.abs(sy - ty) + 6
-                        and free(x, y) then
+                    if not seen[key] and math.abs(x - tx) + math.abs(y - ty) <= math.abs(sx - tx) + math.abs(sy - ty) + detour
+                        and free(x, y, allowSolid) then
                         seen[key] = true
                         list[#list + 1] = {x = x, y = y, from = node}
                     end
@@ -563,22 +563,25 @@ do
             local me = GetLocal()
             if not me or not me.pos or me.netid == -1 then return false end
             -- The server put us somewhere else: don't fight it.
-            if math.abs(me.pos.x - x * 32) > 40 or math.abs(me.pos.y - y * 32) > 40 then return false end
+            if math.abs(me.pos.x - x * 32) > 24 or math.abs(me.pos.y - y * 32) > 28 then return false end
             SetLocalPos(x * 32, y * 32)
         end
         return true
     end
 
-    -- through = true: when there is no open way, step through walls
-    -- instead (also when the way around is more than 6 blocks longer).
-    function moveTo(tx, ty, through)
+    -- detour: how many blocks longer an open way may be. When there is none, it
+    -- steps through the walls instead, with Ghost Fly on.
+    local function walk(tx, ty, detour, ghost)
         for _ = 1, 4 do -- plan again when the server moves us back
             local x, y = tileNow()
             if not x then return false end
             if x == tx and y == ty then return true end
             local free = newMap()
-            local path, blocks = route(free, x, y, tx, ty, through and 6), MOVE_BLOCKS
-            if not path and through then path, blocks = jumpRoute(free, x, y, tx, ty), 1 end
+            local path, blocks = route(free, x, y, tx, ty, detour), MOVE_BLOCKS
+            if not path then
+                path, blocks = jumpRoute(free, x, y, tx, ty, detour) or jumpRoute(free, x, y, tx, ty, 6, true), 1
+                if path then ghost() end
+            end
             if not path then
                 cLog(string.format("`4[MOVE] `0No free way to (%d, %d)", tx, ty))
                 return false
@@ -595,6 +598,20 @@ do
         end
         local x, y = tileNow()
         return x == tx and y == ty
+    end
+
+    -- Long walks: no second value. Payouts pass true: they are close by and
+    -- already have Ghost Fly on, so it is left alone.
+    function moveTo(tx, ty, payout)
+        local on = false
+        local arrived = walk(tx, ty, payout and 6 or 30, function()
+            if not payout and not on then
+                on = true
+                setModfly(true)
+            end
+        end)
+        if on then setModfly(false) end
+        return arrived
     end
 end
 
