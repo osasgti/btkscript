@@ -1757,6 +1757,226 @@ local function styledButton(label, size, palette)
     return clicked
 end
 
+-- Small symbols from the icon font (Font Awesome) that Bothax's own menu uses.
+-- Untick "Show symbols and pictures" in CHEATS if they appear as ? or empty boxes.
+local SYMBOL = {
+    on = type(utf8) == "table" and type(utf8.char) == "function",
+    home = 0xf015, user = 0xf007, bag = 0xf290, game = 0xf11b, bolt = 0xf0e7, list = 0xf022, take = 0xf2b5,
+    star = 0xf005, money = 0xf0d6, pin = 0xf041, reset = 0xf0e2, gear = 0xf085, chat = 0xf0a1, play = 0xf04b,
+    lock = 0xf023,
+}
+local function sym(name, text)
+    if not SYMBOL.on then return text end
+    return utf8.char(SYMBOL[name]) .. "  " .. text
+end
+
+-- Item pictures: the real Growtopia item icons. Bothax can't load the game's
+-- images, so their pixels are stored here and drawn as small filled boxes.
+-- Without draw support the symbols are used instead.
+local PICTURE = {
+    broken = false,
+    take_big = {rows = {
+        "................................", "..............aa................", ".........a....aa................",
+        ".........a...aaa................", ".........ab..cdd................", ".........aaa..ddca...aca........",
+        ".........adbbcddc..acbdc........", "........eeefeeffdacbfdba........", ".......gghhijhdfdbfffdc.........",
+        "......kgeiiijjldffffdba.........", "......kmelhhliildfffdc..........", ".....nmoppeeeliildfdaa..........",
+        "....nnmqqkgggeliildfddcccca.....", "...nnrksjqkgggeliihlffddddaaa...", "..nrnotsqjqkgggeliihdffffdaaa...",
+        ".nrquumqqqjskggeelilldfddc......", ".nornnmqqqqqokggpellihea........", "nuuunukqjqqsqokgggellhea........",
+        "nrngnrmrqqqqoqomggphllfddaa.....", "nngnuvwxvqqqoosrmggelleddaaa....", "nnnurqiexrqqsooormxebegcca......",
+        "nunmwwpgrvvoooooovtwege....kvkv.", "nnnkegvovrkvororrvkxgg....vkk.kt", ".nnmqeprkkvkktmmmkktu...tvk....k",
+        ".tnnmtkktvo.ro..........vk.....t", ".kttrrtvrv..vqo.....tvkk......vk", "..krrrtmvrr.rq.....tvk.......vk.",
+        "...mkt..kkrvrv....kvm......vkk..", ".........mrrtkkkktk.......vk....", "..........kkt...........tkk.....",
+        "................................", "................................",
+    }, colors = {["a"] = {251, 146, 0}, ["b"] = {252, 154, 7}, ["c"] = {251, 138, 0}, ["d"] = {250, 182, 37}, ["e"] = {204, 137, 38}, ["f"] = {253, 201, 55}, ["g"] = {140, 95, 59}, ["h"] = {216, 193, 116}, ["i"] = {249, 227, 136}, ["j"] = {250, 248, 211}, ["k"] = {99, 113, 151}, ["l"] = {245, 204, 85}, ["m"] = {92, 106, 142}, ["n"] = {20, 103, 178}, ["o"] = {175, 195, 226}, ["p"] = {144, 131, 120}, ["q"] = {225, 229, 232}, ["r"] = {118, 159, 192}, ["s"] = {197, 219, 214}, ["t"] = {111, 125, 164}, ["u"] = {49, 128, 182}, ["v"] = {121, 137, 178}, ["w"] = {175, 163, 146}, ["x"] = {117, 115, 124}}},
+    gem_big = {rows = {
+        "................................", "......abba......................", ".....bcccddddddbb...............",
+        "....adefeeeeegggccdbaaaaa.......", "...acgfhiihhffeeggggccccccdb....", "..bdgfhijkiiiihhhhhhhffeggcda...",
+        ".bcefhklllllmnnnnookkihfeffca...", ".bcfhijllllpnnnnnnnnnmookihgd...", ".bcehijjjjlonnnnnnnnnnnnnmhgcb..",
+        "..dehijjjjjpppppmmmmmnnnnnhegb..", "..bgehkjjjjjllllllpommmnnnkhgb..", "..bcghijjjjlllllllpmmmmmmmkieda.",
+        "...bghikjjjlllllllommmmmmoihfda.", "...acfhijjjllllllpmmmmmmokfegda.", "...acefijjjlllllpmmmmmmoifecaa..",
+        "....dceikjjlllllpmmmmmkifecda...", "....adehijjllllpommmokhegcaa....", ".....befhkjllllpmmmoihfgda......",
+        ".....bgefkjllllommoihecda.......", ".....bcgfijlllpmmoifecda........", "......agfikllpomohfecba.........",
+        "......acefillpmkifgcba..........", "......bdgeijlokheecaa...........", ".......dceijkkffgda.............",
+        ".......adehiihegda..............", "........bgfffegba...............", "........bcefecba................",
+        ".........dggcba.................", ".........bddba..................", ".........aaa....................",
+        "................................", "................................",
+    }, colors = {["a"] = {0, 0, 0}, ["b"] = {3, 3, 0}, ["c"] = {40, 30, 1}, ["d"] = {16, 12, 1}, ["e"] = {98, 72, 0}, ["f"] = {123, 92, 0}, ["g"] = {70, 51, 1}, ["h"] = {144, 112, 8}, ["i"] = {168, 139, 16}, ["j"] = {233, 201, 1}, ["k"] = {201, 174, 35}, ["l"] = {255, 233, 4}, ["m"] = {253, 247, 124}, ["n"] = {253, 252, 198}, ["o"] = {232, 215, 75}, ["p"] = {254, 237, 41}}},
+    bgl_big = {rows = {
+        "......aaaaaaaaaaaaaaaaaaaa......", ".....abbbbbbbbbbbbbbbbbbbba.....", "....abccccccccccccccccccccda....",
+        "....abeffggggggggggggggffcba....", "...abeffgbbbbbbbbbbbbbhgffcba...", "...abefgbaaaaaaaaaaaaaabgfcba...",
+        "...abegia..............abfcba...", "...abeeja..............abecba...", "...aaaaaaaaaaaaaaaaaaaaaaaaaa...",
+        "..acccccccggggggggggggiiiiiiia..", ".acccccccccccccccccccccccccccba.", "accccccccccgccccccgggccccbbbbcba",
+        "acccccckkkkcckkkkkcgckkkkcbbbcba", "acccccklllkkcllllkkcklllkkcbbbba", "abbbbclkcclkclkcclkclkcclkcbbcba",
+        "aggggclkccccclkcclkclkcccccmmmma", "aggggclkcbbbcllkklkcllkkkcmmmmma", "aagggclkcbbbclllllcbclllkkcmmma.",
+        "..aggclkccccclkcccbccccclkcmma..", "...agclkcckkclkcbbbckkcclkcma...", "....aclkkklkclkcbbbclkkklkca....",
+        ".....acllllcclkcbbbbcllllca.....", "......accccbccccbbbbbcccca......", ".......aggggbbbbbbbbmmmma.......",
+        "........agggbbbbbbbbmmma........", ".........agggbbbbbbbmma.........", "..........aggbbbbbbbma..........",
+        "...........aggbbbbbma...........", "............agbbbbma............", ".............agbbma.............",
+        "..............abba..............", "...............aa...............",
+    }, colors = {["a"] = {35, 50, 124}, ["b"] = {0, 162, 255}, ["c"] = {255, 255, 255}, ["d"] = {5, 171, 237}, ["e"] = {143, 204, 249}, ["f"] = {185, 240, 253}, ["g"] = {0, 255, 255}, ["h"] = {6, 170, 237}, ["i"] = {0, 174, 239}, ["j"] = {18, 162, 233}, ["k"] = {49, 67, 146}, ["l"] = {96, 140, 198}, ["m"] = {27, 102, 255}}},
+    black = {rows = {
+        "...abbbbbbbbbbbba...", "...cdeeeeeeeeeedc...", "..bfdghffffffhgijb..",
+        "..kjglaaaaaaaakgik..", "..amca........andk..", "..nhnnlllllllkabkk..",
+        ".giiiiidiiiddiidjec.", "hiiijhfdmffjjmfghcjb", "cdeekhamnclcgkhagnfk",
+        "lhhekieecgdlglijjlnb", "kggelgljfklhjcbnmbba", ".lgekijdnfemeeikgla.",
+        "..lebhkmcfnhgamlgb..", "...ngnfdmjnlmmhgn...", "....ndjfgmcclhmn....",
+        ".....kmfllcclba.....", "......lgncccla......", ".......lfccla.......",
+        "........lnla........", ".........bb.........",
+    }, colors = {["a"] = {6, 6, 6}, ["b"] = {16, 16, 16}, ["c"] = {63, 63, 63}, ["d"] = {186, 186, 186}, ["e"] = {174, 174, 174}, ["f"] = {106, 106, 106}, ["g"] = {137, 137, 137}, ["h"] = {93, 93, 93}, ["i"] = {224, 224, 224}, ["j"] = {153, 153, 153}, ["k"] = {26, 26, 26}, ["l"] = {44, 44, 44}, ["m"] = {122, 122, 122}, ["n"] = {77, 77, 77}}},
+    bgl = {rows = {
+        "...abbbbbbbbbbbba...", "...cdddddddddddde...", "..befghhhhhhhhgfgb..",
+        "..ighiaaaaaaaaigfi..", "..beca........aejb..", "..kkkkiiiiiiiibbbb..",
+        ".lfffffdddfdgdfdgdm.", "kffflkldlkkgglklecgb", "mjjjnkalmmmmlnmalceb",
+        "ihhjnfjjmljnlmfjjceb", "nhhjngcglnnkjmaklcca", ".ihdnfjjmljgjjfnlca.",
+        "..idnknlmlcelaknln..", "...klklfljccglklk...", "....kggeeecccelk....",
+        ".....bhhcccccca.....", "......ihhcccca......", ".......ihccca.......",
+        "........ihca........", ".........bb.........",
+    }, colors = {["a"] = {29, 62, 152}, ["b"] = {10, 89, 178}, ["c"] = {8, 146, 240}, ["d"] = {182, 246, 254}, ["e"] = {70, 181, 244}, ["f"] = {239, 253, 254}, ["g"] = {127, 241, 254}, ["h"] = {10, 232, 255}, ["i"] = {15, 120, 189}, ["j"] = {191, 216, 240}, ["k"] = {128, 138, 185}, ["l"] = {173, 182, 216}, ["m"] = {90, 134, 199}, ["n"] = {54, 98, 176}}},
+    dl = {rows = {
+        "...abccccccccccca...", "...cdeffffffffffg...", "..hijjdddddddddkeb..",
+        "..bgkclaaaaaaabgfm..", "..bgkl........lgfc..", ".hcighhhhhhhhhhmdma.",
+        "lmgddjjjjjjjjjjddjml", "hinefffffffffffffejh", "hinknjkejjjkejjkffjh",
+        "hinjclaiallidalckfjh", "hikclhlaaaalblhlcfjh", "hinmlimmlcclhlmcifjh",
+        "hikmliedallbilllgfjh", "hiemlimmlhinmcmlcfjh", "hikmlllalcfkalalcfjh",
+        "hinjcabiacnndhacjejh", "binkkjeejjnneejjnnjb", "amdknkeknnnneknnnnga",
+        ".ciiiiiiiiiiiiiiigc.", "..bhhhhhhhhhhhhhhb..",
+    }, colors = {["a"] = {69, 189, 206}, ["b"] = {83, 202, 219}, ["c"] = {112, 205, 219}, ["d"] = {192, 242, 249}, ["e"] = {244, 252, 254}, ["f"] = {255, 255, 255}, ["g"] = {178, 233, 240}, ["h"] = {76, 196, 213}, ["i"] = {161, 228, 237}, ["j"] = {211, 245, 249}, ["k"] = {225, 248, 251}, ["l"] = {41, 163, 181}, ["m"] = {143, 224, 235}, ["n"] = {217, 244, 248}}},
+    gem = {rows = {
+        "....................", "...abbcaaa..........", "..adeeeefddbcccca...",
+        ".adeghgggiiiiefdda..", "abeijjjkllllkggiib..", ".beghhhkllllllllida.",
+        ".afihhhjjjjmkkklgfa.", "..bighhjjjjmkkkkgic.", "..ceihhjjjjkkkkgedc.",
+        "..adihhjjjmkkkgeda..", "...beghjjjkkkgfda...", "...cfihjjmkkgfba....",
+        "....bihjjkkifca.....", "....cfgjmgifc.......", "....adihgedc........",
+        ".....beieda.........", ".....cfeba..........", "......bba...........",
+        "......aa............", "....................",
+    }, colors = {["a"] = {4, 3, 0}, ["b"] = {34, 24, 0}, ["c"] = {14, 11, 1}, ["d"] = {62, 45, 0}, ["e"] = {131, 98, 1}, ["f"] = {100, 74, 0}, ["g"] = {182, 155, 31}, ["h"] = {226, 197, 20}, ["i"] = {146, 113, 9}, ["j"] = {255, 234, 4}, ["k"] = {253, 247, 128}, ["l"] = {253, 252, 206}, ["m"] = {254, 240, 57}}},
+    remote = {rows = {
+        "....................", ".........a..........", "......a.aa..........",
+        "......aaaba..aa.....", ".....cddaeaabba.....", "....cdfgfebeeb......",
+        "....hdffgfeeea......", "...ijkccegfeba......", "..iijglccegfeebbaa..",
+        ".ijijgglccefeeeba...", "ijiijggjlccefea.....", "immilggjjlcceebaa...",
+        "imijhhjjjjncedda....", "iihkhlljjjjndc...nnn", "mihclllnlnnnh..nn..n",
+        ".mmlnll.j....nnn...n", ".njlnlnlj...nn....n.", ".....mllnnnnn...nn..",
+        ".......l.......nn...", "....................",
+    }, colors = {["a"] = {248, 152, 7}, ["b"] = {248, 170, 31}, ["c"] = {148, 98, 45}, ["d"] = {219, 141, 40}, ["e"] = {248, 191, 52}, ["f"] = {227, 208, 144}, ["g"] = {251, 236, 172}, ["h"] = {132, 125, 138}, ["i"] = {47, 130, 187}, ["j"] = {170, 198, 214}, ["k"] = {165, 167, 154}, ["l"] = {126, 139, 175}, ["m"] = {62, 106, 152}, ["n"] = {104, 119, 158}}},
+}
+do
+    local function u32of(c, a)
+        return (a << 24) | (c[3] << 16) | (c[2] << 8) | c[1] -- ImGui packs colours as 0xAABBGGRR
+    end
+
+    local function drawList()
+        for _, name in ipairs({"GetWindowDrawList", "GetForegroundDrawList"}) do
+            if type(ImGui[name]) == "function" then
+                local ok, dl = pcall(ImGui[name])
+                if ok and dl then return dl end
+            end
+        end
+    end
+
+    -- Reads an ImGui x, y value that may come back as two numbers or as an ImVec2.
+    local function vec(name)
+        if type(ImGui[name]) ~= "function" then return nil end
+        local ok, x, y = pcall(ImGui[name])
+        if not ok or x == nil then return nil end
+        if type(x) == "number" then return x, y end
+        local okV, vx, vy = pcall(function() return x.x, x.y end)
+        if okV and type(vx) == "number" then return vx, vy end
+    end
+
+    -- Without these the window can't be measured, so it gets a fixed size.
+    PICTURE.fixed = type(ImGui.GetWindowPos) ~= "function" or type(ImGui.GetWindowSize) ~= "function"
+    local clip, topGap = nil, 0
+
+    -- Call right after ImGui.Begin: works out the visible part of the window, so
+    -- pictures never show outside it (small, scrolled or closed window).
+    function PICTURE.begin(shown)
+        clip = nil
+        local cx, cy = vec("GetCursorScreenPos")
+        if shown == false or not cx then return end
+        local x, y = vec("GetWindowPos")
+        local w, h = vec("GetWindowSize")
+        if x and w then
+            topGap = math.max(topGap, math.min(60, cy - y)) -- title bar height (cy is higher up when scrolled)
+            if h <= topGap then return end
+            clip = {x + 2, y + topGap - 4, x + w - 16, y + h - 4}
+        else
+            clip = {cx - 8, cy - 4, cx + 376, cy + 510}
+        end
+    end
+
+    -- Screen position of the next item, or nil when pictures can't be drawn.
+    function PICTURE.pos()
+        if not SYMBOL.on or PICTURE.broken then return nil end
+        if type(ImGui.GetCursorScreenPos) == "function" then
+            local ok, x, y = pcall(ImGui.GetCursorScreenPos)
+            if ok and type(x) == "number" and type(y) == "number" then return x, y end
+            if ok and x then
+                local okV, vx, vy = pcall(function() return x.x, x.y end)
+                if okV and type(vx) == "number" and type(vy) == "number" then return vx, vy end
+            end
+        end
+        PICTURE.broken = true
+        LogToConsole("`4[Osas] item pictures are not supported by this Bothax build, using symbols")
+        return nil
+    end
+
+    -- Draws one picture with its top-left corner at x, y.
+    function PICTURE.draw(name, x, y, size, dim)
+        if not clip then return end
+        local art, dl = PICTURE[name], drawList()
+        local ok, err = pcall(function()
+            assert(dl, "no draw list")
+            if not art.runs then -- join equal neighbours, so fewer boxes are needed
+                local open = {}
+                art.runs = {}
+                for row, line in ipairs(art.rows) do
+                    local col = 1
+                    while col <= #line do
+                        local ch, first = line:sub(col, col), col
+                        while col < #line and line:sub(col + 1, col + 1) == ch do col = col + 1 end
+                        if ch ~= "." then
+                            local id = first .. ":" .. col .. ch
+                            if open[id] and open[id][5] == row - 1 then
+                                open[id][5] = row
+                            else
+                                open[id] = {first - 1, row - 1, col, art.colors[ch], row}
+                                art.runs[#art.runs + 1] = open[id]
+                            end
+                        end
+                        col = col + 1
+                    end
+                end
+            end
+            local cell = size / #art.rows[1]
+            for _, run in ipairs(art.runs) do
+                local x1 = math.max(clip[1], math.floor(x + run[1] * cell))
+                local y1 = math.max(clip[2], math.floor(y + run[2] * cell))
+                local x2 = math.min(clip[3], math.floor(x + run[3] * cell))
+                local y2 = math.min(clip[4], math.floor(y + run[5] * cell))
+                if x2 > x1 and y2 > y1 then
+                    dl:AddRectFilled(ImVec2(x1, y1), ImVec2(x2, y2), u32of(run[4], dim and 90 or 255))
+                end
+            end
+        end)
+        if not ok then
+            PICTURE.broken = true
+            LogToConsole("`4[Osas] item pictures failed, using symbols: " .. tostring(err))
+        end
+    end
+
+    -- Text with a picture in front of it (the spaces keep room for it).
+    function PICTURE.text(name, color, text, symbol)
+        local x, y = PICTURE.pos()
+        if x then
+            colored(color, "       " .. text)
+            PICTURE.draw(name, x, y - 2, 20)
+        else
+            colored(color, symbol and sym(symbol, text) or text)
+        end
+    end
+end
+
 local function header(text, badge, badgeCol)
     ImGui.Spacing()
     colored(C.brand, text)
@@ -1869,9 +2089,9 @@ local function drawStatus()
     if bj.active then badge, badgeCol = "[ BJ ROUND " .. bj.round .. " ]", C.bgl
     elseif takeRunning then badge, badgeCol = "[ TAKING ]", C.bgl
     elseif totalPrizeDL > 0 then badge, badgeCol = "[ LIVE ]", C.win end
-    header("BTK Hoster  |  Room " .. tostring(currentRoom or "?"), badge, badgeCol)
+    header(sym("home", "BTK Hoster  |  Room " .. tostring(currentRoom or "?")), badge, badgeCol)
 
-    header("Players")
+    header(sym("user", "Players"))
     colored(C.text, p1Name ~= "nil" and p1Name or "-")
     ImGui.SameLine()
     colored(C.muted, " vs ")
@@ -1892,7 +2112,7 @@ local function drawStatus()
     local g1, g2 = liveGems.p1, liveGems.p2
     local c1 = g1 > g2 and C.win or (g1 < g2 and C.lose or C.draw)
     local c2 = g2 > g1 and C.win or (g2 < g1 and C.lose or C.draw)
-    colored(C.muted, "Gems  Kiri")
+    PICTURE.text("gem", C.muted, "Gems  Kiri")
     ImGui.SameLine()
     colored(c1, tostring(g1))
     ImGui.SameLine()
@@ -1902,14 +2122,14 @@ local function drawStatus()
     ImGui.SameLine()
     colored(C.muted, "Kanan")
 
-    header("Inventory")
-    colored(C.black, inv(ID_BLACK) .. " Black")
+    header(sym("bag", "Inventory"))
+    PICTURE.text("black", C.black, inv(ID_BLACK) .. " Black", "lock")
     ImGui.SameLine()
-    colored(C.bgl, "  " .. inv(ID_BGL) .. " BGL")
+    PICTURE.text("bgl", C.bgl, inv(ID_BGL) .. " BGL")
     ImGui.SameLine()
-    colored(C.dl, "  " .. inv(ID_DL) .. " DL")
+    PICTURE.text("dl", C.dl, inv(ID_DL) .. " DL")
     ImGui.SameLine()
-    colored(C.muted, "  " .. inv(ID_CHAND) .. " Chand")
+    PICTURE.text("remote", C.muted, inv(ID_CHAND) .. " Chand")
 end
 
 -- ---------------------------------------------------------------- tile overlay
@@ -1932,7 +2152,7 @@ local function u32(r, g, b, a)
 end
 
 local function overlayDrawList()
-    for _, name in ipairs({"GetForegroundDrawList", "GetBackgroundDrawList"}) do
+    for _, name in ipairs({"GetBackgroundDrawList", "GetForegroundDrawList"}) do
         if type(ImGui[name]) == "function" then
             local ok, dl = pcall(ImGui[name])
             if ok and dl then return dl end
@@ -2001,18 +2221,19 @@ end
 AddHook("ondraw", "btk_ui", function()
     if not scriptEnabled or not showUI then return end
 
-    pcall(ImGui.SetNextWindowSize, ImVec2(400, 560), (ImGui.Cond and ImGui.Cond.FirstUseEver) or 4)
+    pcall(ImGui.SetNextWindowSize, ImVec2(400, 560),
+        PICTURE.fixed and ((ImGui.Cond and ImGui.Cond.Always) or 1) or (ImGui.Cond and ImGui.Cond.FirstUseEver) or 4)
     pcall(drawOverlay, liveGems.p1, liveGems.p2)
     local themeColors, themeVars = pushTheme()
-    ImGui.Begin("Osas BTK Proxy##btk")
+    PICTURE.begin((ImGui.Begin("Osas BTK Proxy##btk")))
 
     drawStatus()
     ImGui.Spacing()
 
     if ImGui.BeginTabBar("MainTabBar") then
 
-        if ImGui.BeginTabItem("GAME") then
-            header("Controls", totalPrizeDL > 0 and ("[ PRIZE " .. formatSmartDL(totalPrizeDL) .. " ]") or "", C.win)
+        if ImGui.BeginTabItem(sym("game", "GAME") .. "###GAME") then
+            header(sym("gear", "Controls"), totalPrizeDL > 0 and ("[ PRIZE " .. formatSmartDL(totalPrizeDL) .. " ]") or "", C.win)
             local hasBet = totalPrizeDL > 0 and not bj.active
             local w = 112
 
@@ -2031,15 +2252,24 @@ AddHook("ondraw", "btk_ui", function()
                 colored(C.bgl, string.format("BJ round %d  |  Kiri %d - %d Kanan  (target %d)", bj.round, bj.g1, bj.g2, BJ_TARGET))
             end
 
+            -- Picture on top of the button, name below it; symbol + name otherwise.
+            local function face(name, symbol, text)
+                local x, y = PICTURE.pos()
+                if not x then return sym(symbol, text), function() end end
+                return "\n\n" .. text, function(dim) PICTURE.draw(name, x + (w - 32) / 2, y + 6, 32, dim) end
+            end
+            local label, paint = face("take_big", "take", takeRunning and "Taking..." or "Take")
             local takeLocked = takeRunning or totalPrizeDL > 0 or bj.active
-            if styledButton(takeRunning and "Taking..." or "Take", ImVec2(w, 70), takeLocked and BTN.grey or BTN.blue)
-                and not takeLocked then
+            local takeClicked = styledButton(label .. "###take", ImVec2(w, 70), takeLocked and BTN.grey or BTN.blue)
+            paint(takeLocked)
+            if takeClicked and not takeLocked then
                 startTake()
             end
             ImGui.SameLine()
+            label, paint = face("gem_big", "star", "Gems")
             if not hasBet then
-                disabledButton("Gems", ImVec2(w, 70))
-            elseif styledButton("Gems", ImVec2(w, 70), BTN.amber) then
+                disabledButton(label .. "###gems", ImVec2(w, 70))
+            elseif styledButton(label .. "###gems", ImVec2(w, 70), BTN.amber) then
                 local g1, g2 = getGems(P1Pos), getGems(P2Pos)
                 if g1 > g2 then
                     ngomong(string.format("`2[WIN] `0Kiri `2%d (gems) `0- `4%d (gems) `0Kanan `4[LOSE]", g1, g2))
@@ -2049,15 +2279,18 @@ AddHook("ondraw", "btk_ui", function()
                     ngomong(string.format("`9[DRAW] `0Kiri `9%d (gems) `0- `9%d (gems) `0Kanan `9[DRAW]", g1, g2))
                 end
             end
+            paint(not hasBet)
             ImGui.SameLine()
+            label, paint = face("bgl_big", "money", "Drop")
             if not hasBet then
-                disabledButton("Drop", ImVec2(w, 70))
-            elseif styledButton("Drop", ImVec2(w, 70), BTN.green) then
+                disabledButton(label .. "###drop", ImVec2(w, 70))
+            elseif styledButton(label .. "###drop", ImVec2(w, 70), BTN.green) then
                 dropWin = true
             end
+            paint(not hasBet)
 
             ImGui.Spacing()
-            if styledButton("Return Center", ImVec2(w * 2 + 8, 36), BTN.grey) then
+            if styledButton(sym("pin", "Return Center") .. "###center", ImVec2(w * 2 + 8, 36), BTN.grey) then
                 RunThread(function()
                     if PH then
                         returnHostPosition()
@@ -2066,7 +2299,7 @@ AddHook("ondraw", "btk_ui", function()
                 end)
             end
             ImGui.SameLine()
-            if styledButton("Reset Bet", ImVec2(w, 36), BTN.red) then
+            if styledButton(sym("reset", "Reset Bet") .. "###reset", ImVec2(w, 36), BTN.red) then
                 if bj.active then
                     textoverlay("`4[WAIT] `0BJ game is running")
                 elseif takeRunning then
@@ -2077,14 +2310,14 @@ AddHook("ondraw", "btk_ui", function()
                 end
             end
             ImGui.Spacing()
-            if styledButton("Test Drop Winner (10 DL vs 10 DL)", ImVec2(w * 3 + 16, 30), BTN.amber) then
+            if styledButton(sym("money", "Test Drop Winner (10 DL vs 10 DL)") .. "###testdrop", ImVec2(w * 3 + 16, 30), BTN.amber) then
                 startTestDrop()
             end
             ImGui.EndTabItem()
         end
 
-        if ImGui.BeginTabItem("CHEATS") then
-            header("Click Actions", (pull and "[ PULL ]") or (kick and "[ KICK ]") or (tpClick and "[ TP ]") or "[ OFF ]", (pull or kick or tpClick) and C.win or C.muted)
+        if ImGui.BeginTabItem(sym("bolt", "CHEATS") .. "###CHEATS") then
+            header(sym("bolt", "Click Actions"), (pull and "[ PULL ]") or (kick and "[ KICK ]") or (tpClick and "[ TP ]") or "[ OFF ]", (pull or kick or tpClick) and C.win or C.muted)
             local pullChanged
             pullChanged, pull = ImGui.Checkbox("Fast Pull", pull or false)
             if pullChanged and pull then kick = false end
@@ -2093,9 +2326,10 @@ AddHook("ondraw", "btk_ui", function()
             if kickChanged and kick then pull = false end
             _, tpClick = ImGui.Checkbox("TP Click", tpClick or false)
             _, showOverlay = ImGui.Checkbox("Show tile overlay", showOverlay)
+            _, SYMBOL.on = ImGui.Checkbox("Show symbols and pictures", SYMBOL.on)
             if overlayBroken then colored(C.lose, "Overlay not supported by this Bothax build") end
 
-            header("Auto Spam", spamRunning and "[ RUNNING ]" or "[ IDLE ]", spamRunning and C.win or C.draw)
+            header(sym("chat", "Auto Spam"), spamRunning and "[ RUNNING ]" or "[ IDLE ]", spamRunning and C.win or C.draw)
             local spamChanged
             spamChanged, spamEnabled = ImGui.Checkbox("Enabled", spamEnabled)
             if spamChanged and not spamEnabled then
@@ -2105,7 +2339,7 @@ AddHook("ondraw", "btk_ui", function()
             end
             if spamEnabled then
                 _, spamMessage = ImGui.InputText("Message", spamMessage or "", 256)
-                if styledButton(spamRunning and "Running" or "Start Spam", ImVec2(120, 30), spamRunning and BTN.green or BTN.blue) then
+                if styledButton(sym("play", spamRunning and "Running" or "Start Spam") .. "###spam", ImVec2(120, 30), spamRunning and BTN.green or BTN.blue) then
                     if spamMessage ~= "" then
                         spamRunning = true
                         type25SpamAllowed = true
@@ -2116,8 +2350,8 @@ AddHook("ondraw", "btk_ui", function()
             ImGui.EndTabItem()
         end
 
-        if ImGui.BeginTabItem("LOGS") then
-            header("Game History", "[ " .. #gameRows .. " GAMES ]", C.bgl)
+        if ImGui.BeginTabItem(sym("list", "LOGS") .. "###LOGS") then
+            header(sym("list", "Game History"), "[ " .. #gameRows .. " GAMES ]", C.bgl)
             if #gameRows == 0 then
                 colored(C.muted, "No games yet.")
             elseif type(ImGui.BeginTable) == "function" and ImGui.BeginTable("BtkLogTable", 5) then
